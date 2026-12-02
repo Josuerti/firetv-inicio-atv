@@ -1,31 +1,46 @@
-# Restaura la Fire TV (192.168.100.13) al estado original de Amazon.
-#   .\restaurar.ps1             -> quita Inicio ATV (vuelve la home de Amazon)
-#   .\restaurar.ps1 -Todo       -> además reactiva las 18 apps de Amazon y las animaciones a 1x
-param([switch]$Todo, [string]$Ip = "192.168.100.13")
-$adb = "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe\platform-tools\adb.exe"
-& $adb connect "${Ip}:5555"
-$env:ANDROID_SERIAL = "${Ip}:5555" # solo la TV, aunque haya un móvil conectado por USB
+# -Todo recupera los ajustes y estados de paquetes del respaldo de esta TV.
+param([switch]$Todo, [Parameter(Mandatory = $true)][string]$Ip, [string]$RespaldoAnterior)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'firetv-adb.ps1')
 
-"Quitando Inicio ATV..."
-# Antes de instalar no había ningún servicio de accesibilidad activo (ver backup\*\settings-secure.txt)
-& $adb shell "settings delete secure enabled_accessibility_services; settings put secure accessibility_enabled 0"
-& $adb shell "cmd package set-home-activity com.amazon.tv.launcher/.ui.HomeActivity_vNext" 2>$null
-& $adb uninstall com.josue.atvhome
-& $adb shell "input keyevent KEYCODE_HOME"
+if ($RespaldoAnterior -and -not $Todo) { throw '-RespaldoAnterior requiere -Todo.' }
+Connect-Tv $Ip
+$lock = Open-TvBackupLock
+try {
+    if ($Todo) {
+        if ($RespaldoAnterior) {
+            $backup = Read-LegacyTvBackup $RespaldoAnterior
+            Write-Warning 'El respaldo anterior no contiene la identidad de la TV. Se usaran los ajustes del directorio indicado y el estado efectivo de los paquetes.'
+        } elseif (Test-Path -LiteralPath $script:BackupPath -PathType Leaf) {
+            $backup = Read-TvBackup
+        } else {
+            throw 'No existe un respaldo compatible para esta TV. Puedes quitar Inicio ATV sin usar -Todo.'
+        }
+        $installed = Get-TvPackages
+        if ($RespaldoAnterior) { $disabled = Get-TvPackages -Disabled }
+        foreach ($entry in $backup.packages.PSObject.Properties) {
+            if ($entry.Name -cnotin $installed) { continue }
+            $current = if ($RespaldoAnterior) {
+                if ($entry.Name -cin $disabled) { 3 } else { 1 }
+            } else { Get-TvPackageState $entry.Name }
+            if ($current -ne $entry.Value) {
+                Set-TvPackageState $entry.Name $entry.Value
+            }
+        }
+        foreach ($key in $script:OptimizedSettings.Keys) {
+            $value = $backup.settings.PSObject.Properties[$key].Value
+            if ((Get-TvSetting $key) -cne $value) { Set-TvSetting $key $value }
+        }
+    }
 
-if ($Todo) {
-    "Reactivando apps de Amazon y animaciones..."
-    & $adb shell "settings put global window_animation_scale 1.0; settings put global transition_animation_scale 1.0; settings delete global animator_duration_scale"
-    $pk = @(
-     'com.amazon.tv.acr','com.amazon.device.telemetry.emitter','com.amazon.dp.logger','com.amazon.perfcollection',
-     'com.amazon.wirelessmetrics.service','com.amazon.neo.minerva.logcat','com.amazon.minitv.android.app',
-     'com.amazon.shoptv.client','com.amazon.shoptv.firetv.client','com.amazon.gamehub','com.amazon.bueller.photos',
-     'com.amazon.bueller.music','com.amazon.sneakpeek','com.amazon.ods.kindleconnect','com.amazon.tv.earlyaccess',
-     'com.amazon.smarthomemapviewapp','com.amazon.storm.lightning.tutorial','com.amazon.tmm.tutorial'
-    )
-    foreach ($p in $pk) { & $adb shell "pm enable $p" }
-    # Ajustes de privacidad/autoplay cambiados el 2026-10-24 (valores originales: todos a 1)
-    & $adb shell "settings put global com.amazon.tv.settings.featured_item_video_enabled 1; settings put global com.amazon.tv.settings.featured_item_video_volume 1.0"
-    & $adb shell "settings put secure advertisingIdApp:interestBasedAds:value 1; settings put secure settingsApp:appUsageData:value 1; settings put secure settingsApp:deviceUsageData:value 1; settings put secure usage_metrics_marketing_enabled 1"
+    Remove-TvLauncher
+
+    if ($Todo -and -not $RespaldoAnterior) {
+        $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fffffff')
+        [IO.File]::Move($script:BackupPath, "$script:BackupPath.restaurado-$stamp")
+        'Optimizacion restaurada y respaldo archivado.'
+    }
+    'Inicio ATV retirado. Se conservaron los otros servicios de accesibilidad.'
+} finally {
+    $lock.Dispose()
 }
-"Hecho."

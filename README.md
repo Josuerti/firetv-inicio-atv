@@ -53,8 +53,7 @@ Todo se puede deshacer con un comando.
 ```powershell
 adb connect 192.168.x.x:5555
 adb install -r InicioATV.apk
-adb shell settings put secure enabled_accessibility_services com.josue.atvhome/com.josue.atvhome.HomeService
-adb shell settings put secure accessibility_enabled 1
+# En la TV, activa Inicio ATV desde Ajustes -> Accesibilidad.
 adb shell pm grant com.josue.atvhome android.permission.ACCESS_FINE_LOCATION   # opcional: muestra el nombre del Wi-Fi
 adb shell pm grant com.josue.atvhome android.permission.WRITE_SECURE_SETTINGS   # opcional: reactiva solo el botón Inicio si Fire OS lo apaga
 ```
@@ -65,7 +64,8 @@ adb shell pm grant com.josue.atvhome android.permission.WRITE_SECURE_SETTINGS   
 - Ejecuta los scripts con `powershell -ExecutionPolicy Bypass -File tools\<script>.ps1`.
 - `winget` instala ADB en `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Google.PlatformTools_...`. Los scripts lo buscan ahí solos, aunque no esté en el `PATH`.
 - `setup-sdk.ps1` instala Microsoft OpenJDK 17 y el Android SDK mínimo (plataforma 30 y build-tools 34), unos 2 GB. Solo hace falta para compilar.
-- La primera vez, `build.ps1` crea una llave de firma en `keystore/`. **Guárdala fuera del repo**: sin ella no se puede actualizar la app sin desinstalarla antes.
+- La primera vez, `build.ps1` crea una llave de firma y solicita la contraseña de forma oculta. Para automatizar la compilación, suministra `INICIO_ATV_SIGNING_PASSWORD` como secreto de entorno. Puedes elegir una ubicación fuera del proyecto con `-KeystorePath`. Conserva la llave original para actualizar el APK.
+- Si ya usabas el antiguo `keystore/password.txt`, la compilación aún lo admite con la llave predeterminada. Guarda esa contraseña en un gestor y elimina la copia en texto plano cuando compruebes que puedes volver a firmar.
 
 </details>
 
@@ -122,7 +122,7 @@ adb shell pm grant com.josue.atvhome android.permission.WRITE_SECURE_SETTINGS   
 
 ## 🧹 Qué desactiva `optimizar.ps1`
 
-Todo se hace con `pm disable-user --user 0`: **nada se borra** y se reactiva con `restaurar.ps1 -Todo`.
+Los paquetes presentes se desactivan para el usuario principal. Los que ya estaban desactivados conservan su estado. `restaurar.ps1 -Todo` recupera los ajustes y estados que se guardaron antes de optimizar.
 
 <details>
 <summary><b>Ver las 18 apps</b></summary>
@@ -227,11 +227,15 @@ Fire OS 8 rechaza los APK firmados solo con v1. `apksigner` firma con v2 y v3 po
 ## ↩️ Restaurar
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\restaurar.ps1         # quita Inicio ATV y vuelve la pantalla de Amazon
-powershell -ExecutionPolicy Bypass -File tools\restaurar.ps1 -Todo   # y además deshace toda la optimización
+powershell -ExecutionPolicy Bypass -File tools\restaurar.ps1 -Ip 192.168.x.x
+powershell -ExecutionPolicy Bypass -File tools\restaurar.ps1 -Ip 192.168.x.x -Todo
 ```
 
-`optimizar.ps1` guarda antes un respaldo completo en `backup/<fecha>/`: lista de paquetes y todos los ajustes `global`, `secure` y `system`.
+El primer comando retira Inicio ATV y conserva los demás servicios de accesibilidad. El segundo recupera también los valores anteriores de animación, privacidad y reproducción automática, junto con los estados de los paquetes.
+
+`optimizar.ps1` guarda los valores originales que va a modificar en `backup/optimizacion-<id>.json`. Si lo ejecutas otra vez sobre la misma TV, reutiliza ese respaldo. `-Todo` lo archiva después de una restauración exitosa. Si falla un paso, el respaldo queda disponible para reintentar.
+
+Para un respaldo anterior creado en `backup/<fecha>/`, agrega `-RespaldoAnterior "backup\<fecha>"` al segundo comando. Selecciona un respaldo que sepas que pertenece a esa TV. El formato anterior recupera el estado habilitado o deshabilitado de cada paquete, sin distinguir el estado predeterminado del habilitado explícitamente.
 
 ---
 
